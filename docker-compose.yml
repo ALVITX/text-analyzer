@@ -1,0 +1,90 @@
+version: '3.9'
+
+services:
+
+  # ── Redis ────────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: textmind-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  # ── Backend / API ─────────────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: textmind-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - REDIS_URL=redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ── Frontend (served by nginx) ────────────────────────────────────────────────
+  frontend:
+    image: nginx:alpine
+    container_name: textmind-frontend
+    ports:
+      - "80:80"
+    volumes:
+      - ./frontend:/usr/share/nginx/html:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  # ── Workers (3 types, one per queue) ─────────────────────────────────────────
+  worker-word-count:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+    container_name: textmind-worker-wordcount
+    environment:
+      - REDIS_URL=redis://redis:6379
+      - WORKER_TYPE=word_count
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker-top-words:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+    container_name: textmind-worker-topwords
+    environment:
+      - REDIS_URL=redis://redis:6379
+      - WORKER_TYPE=top_words
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker-keywords:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+    container_name: textmind-worker-keywords
+    environment:
+      - REDIS_URL=redis://redis:6379
+      - WORKER_TYPE=keywords
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  redis_data:
